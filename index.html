@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>전국 공공와이파이 분석 대시보드</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="data.js"></script>
+<style>
+  :root {
+    --bg: #0f1420;
+    --panel: #1a2132;
+    --panel-2: #202940;
+    --border: #2b3550;
+    --text: #e8ecf5;
+    --muted: #93a0bd;
+    --accent: #4f8cff;
+    --accent-2: #38d9a9;
+    --accent-3: #ffb454;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    min-height: 100vh;
+  }
+  header {
+    padding: 28px 32px 8px;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
+  header p { color: var(--muted); font-size: 13px; }
+  .container { padding: 16px 32px 40px; display: flex; flex-direction: column; gap: 16px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+  .kpi {
+    background: linear-gradient(145deg, var(--panel), var(--panel-2));
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+  }
+  .kpi .label { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; }
+  .kpi .value { font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+  .kpi .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .kpi .value.blue { color: var(--accent); }
+  .kpi .value.green { color: var(--accent-2); }
+  .kpi .value.orange { color: var(--accent-3); }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid .full { grid-column: 1 / -1; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .card h2 { font-size: 15px; font-weight: 600; }
+  .card h2 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .chart-box { position: relative; height: 320px; }
+  .chart-box.tall { height: 480px; }
+
+  #map { height: 520px; border-radius: 10px; background: #0b0f18; }
+  .leaflet-container { font: inherit; }
+
+  footer { padding: 0 32px 28px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>전국 공공와이파이 분석 대시보드</h1>
+  <p>공공와이파이 설치 현황 데이터 기반 · 총 <span id="hdr-total"></span>개 AP</p>
+</header>
+
+<div class="container">
+  <div class="kpis">
+    <div class="kpi"><div class="label">전체 공공와이파이 AP</div><div class="value blue" id="kpi-total"></div><div class="sub">전국 설치 지점 수</div></div>
+    <div class="kpi"><div class="label">광역시도</div><div class="value" id="kpi-sido"></div><div class="sub">데이터에 포함된 시·도</div></div>
+    <div class="kpi"><div class="label">시·군·구</div><div class="value" id="kpi-sigungu"></div><div class="sub">데이터에 포함된 기초자치단체</div></div>
+    <div class="kpi"><div class="label">최다 설치 지역</div><div class="value green" id="kpi-top-sido"></div><div class="sub" id="kpi-top-sido-sub"></div></div>
+    <div class="kpi"><div class="label">최다 설치 시설 유형</div><div class="value orange" id="kpi-top-cat"></div><div class="sub" id="kpi-top-cat-sub"></div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card full">
+      <h2>설치 밀도 지도 <span>0.05° 그리드 집계 · 원 크기와 색상 = AP 수</span></h2>
+      <div id="map"></div>
+    </div>
+
+    <div class="card">
+      <h2>시·도별 설치 수 <span>내림차순</span></h2>
+      <div class="chart-box tall"><canvas id="chart-sido"></canvas></div>
+    </div>
+
+    <div class="card">
+      <h2>시설 유형별 분포 <span>설치장소명 키워드 분류</span></h2>
+      <div class="chart-box tall"><canvas id="chart-category"></canvas></div>
+    </div>
+
+    <div class="card full">
+      <h2>설치 수 상위 20개 시·군·구</h2>
+      <div class="chart-box tall"><canvas id="chart-sigungu"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<footer>데이터 출처: 공공와이파이.csv (시도, 시군구, 주소, 설치장소명, 위도, 경도) · 완전 중복 행 <span id="ftr-dup"></span>건 제거 후 집계 · 시설 유형은 설치장소명 키워드 기반 자동 분류이므로 실제와 다를 수 있습니다.</footer>
+
+<script>
+const fmt = n => n.toLocaleString("ko-KR");
+const pct = n => (n / DATA.total * 100).toFixed(1) + "%";
+
+// ---- KPI ----
+document.getElementById("hdr-total").textContent = fmt(DATA.total);
+document.getElementById("kpi-total").textContent = fmt(DATA.total);
+document.getElementById("kpi-sido").textContent = DATA.numSido;
+document.getElementById("kpi-sigungu").textContent = fmt(DATA.numSigungu);
+const topSido = DATA.sido[0];
+document.getElementById("kpi-top-sido").textContent = topSido.name;
+document.getElementById("kpi-top-sido-sub").textContent = `${fmt(topSido.count)}개 (${pct(topSido.count)})`;
+const topCat = DATA.category.find(c => c.name !== "기타") || DATA.category[0];
+document.getElementById("kpi-top-cat").textContent = topCat.name;
+document.getElementById("kpi-top-cat-sub").textContent = `${fmt(topCat.count)}개 (${pct(topCat.count)})`;
+document.getElementById("ftr-dup").textContent = fmt(DATA.duplicates);
+
+// ---- Chart.js 공통 설정 ----
+Chart.defaults.color = "#93a0bd";
+Chart.defaults.borderColor = "#2b3550";
+Chart.defaults.font.family = '"Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+
+const PALETTE = ["#4f8cff","#38d9a9","#ffb454","#ff6b8a","#9775fa","#3bc9db","#a9e34b","#f783ac","#748ffc","#ffd43b","#63e6be","#e599f7","#ff922b"];
+
+// 시·도별 가로 막대
+new Chart(document.getElementById("chart-sido"), {
+  type: "bar",
+  data: {
+    labels: DATA.sido.map(d => d.name),
+    datasets: [{ data: DATA.sido.map(d => d.count), backgroundColor: "#4f8cff", borderRadius: 4 }]
+  },
+  options: {
+    indexAxis: "y",
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: c => ` ${fmt(c.parsed.x)}개 (${pct(c.parsed.x)})` } }
+    },
+    scales: { x: { grid: { color: "#232c44" } }, y: { grid: { display: false } } }
+  }
+});
+
+// 시설 유형 도넛
+new Chart(document.getElementById("chart-category"), {
+  type: "doughnut",
+  data: {
+    labels: DATA.category.map(d => d.name),
+    datasets: [{ data: DATA.category.map(d => d.count), backgroundColor: PALETTE, borderColor: "#1a2132", borderWidth: 2 }]
+  },
+  options: {
+    maintainAspectRatio: false,
+    cutout: "55%",
+    plugins: {
+      legend: { position: "right", labels: { boxWidth: 12, padding: 10 } },
+      tooltip: { callbacks: { label: c => ` ${fmt(c.parsed)}개 (${pct(c.parsed)})` } }
+    }
+  }
+});
+
+// 상위 20개 시·군·구
+new Chart(document.getElementById("chart-sigungu"), {
+  type: "bar",
+  data: {
+    labels: DATA.topSigungu.map(d => `${d.sido.replace(/(특별자치도|특별자치시|특별시|광역시|도)$/,"")} ${d.sigungu}`),
+    datasets: [{ data: DATA.topSigungu.map(d => d.count), backgroundColor: "#38d9a9", borderRadius: 4 }]
+  },
+  options: {
+    indexAxis: "y",
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: c => ` ${fmt(c.parsed.x)}개` } }
+    },
+    scales: { x: { grid: { color: "#232c44" } }, y: { grid: { display: false } } }
+  }
+});
+
+// ---- Leaflet 밀도 지도 ----
+const map = L.map("map", { zoomControl: true }).setView([36.3, 127.8], 7);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+  attribution: '&copy; OpenStreetMap &copy; CARTO',
+  maxZoom: 18
+}).addTo(map);
+
+const maxCount = Math.max(...DATA.grid.map(g => g[2]));
+function colorFor(v) {
+  const t = Math.min(1, Math.log(1 + v) / Math.log(1 + maxCount));
+  if (t < 0.25) return "#2f6bff";
+  if (t < 0.5)  return "#38d9a9";
+  if (t < 0.75) return "#ffb454";
+  return "#ff5c5c";
+}
+DATA.grid.forEach(([lat, lon, count]) => {
+  const t = Math.log(1 + count) / Math.log(1 + maxCount);
+  L.circleMarker([lat, lon], {
+    radius: 2 + t * 10,
+    color: colorFor(count),
+    fillColor: colorFor(count),
+    fillOpacity: 0.55,
+    weight: 0
+  }).bindTooltip(`AP ${fmt(count)}개`, { direction: "top" }).addTo(map);
+});
+
+// 범례
+const legend = L.control({ position: "bottomright" });
+legend.onAdd = () => {
+  const div = L.DomUtil.create("div");
+  div.style.cssText = "background:#1a2132cc;border:1px solid #2b3550;border-radius:8px;padding:8px 12px;color:#e8ecf5;font-size:12px;line-height:1.7";
+  div.innerHTML = "<b>그리드당 AP 수</b><br>" +
+    '<span style="color:#2f6bff">●</span> 적음 &nbsp;' +
+    '<span style="color:#38d9a9">●</span> 보통 &nbsp;' +
+    '<span style="color:#ffb454">●</span> 많음 &nbsp;' +
+    '<span style="color:#ff5c5c">●</span> 매우 많음';
+  return div;
+};
+legend.addTo(map);
+</script>
+</body>
+</html>
